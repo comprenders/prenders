@@ -1476,7 +1476,8 @@ jobs:
           retention-days: 2
 
   # The slowest list of the run (testing.md 2a): the 20 slowest cases and the 5 slowest files
-  # of each test job, and each case over 1 s, in one file. The file names test files and
+  # of each test job, each web file over 15 s and each other file over 60 s, in one file
+  # (`scripts/record-summary.mjs` of the source). The file names test files and
   # cases of the source, which is not public, so the job seals it: a new random key encrypts
   # the file, and the public key `.github/slowest-record.pub.pem` of this repository encrypts
   # the random key. The private key is on the lead Mac only, out of every repository. The
