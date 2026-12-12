@@ -792,7 +792,7 @@ jobs:
         working-directory: manager/web
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
-        run: npx playwright install --with-deps --only-shell chromium
+        run: npx playwright install --with-deps --only-shell chromium webkit
       - name: Test the phone layout in a real browser
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' && steps.backend-deps.outcome == 'success' && steps.browser.outcome == 'success' }}
         working-directory: manager/web

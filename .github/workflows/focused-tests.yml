@@ -102,7 +102,7 @@ jobs:
         working-directory: manager/web
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
-        run: npx playwright install --with-deps --only-shell chromium
+        run: npx playwright install --with-deps --only-shell chromium webkit
       - name: Test browser files
         if: ${{ inputs.suite == 'browser' }}
         working-directory: manager/web
