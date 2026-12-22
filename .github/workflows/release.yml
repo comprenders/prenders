@@ -1177,6 +1177,49 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: src-tauri
+      # Design-mac-share 2026-12-22: "Prenders" in the Share menu of macOS. The Share extension
+      # is built for the arch of the leg (`macos/PrendersShare/build.sh`) and signed here with
+      # its own entitlements (the sandbox and the app group of the team), in a temporary
+      # keychain that the step deletes, because Tauri gives ONE entitlements file to each
+      # target that it signs. The app gets the same app group in `src-tauri/Entitlements.plist`,
+      # so it can open the container of the shares. The team id is only in the secret
+      # APPLE_TEAM_ID, not in the source. The step "Write the version of the bundle" gives the
+      # signed extension to Tauri (`bundle.macOS.files`), which copies it into
+      # `Contents/PlugIns/` and signs the app with no `--deep`. The step "Verify the signature
+      # of the macOS app" checks the extension (check 5 of `verify-macos-signature.sh`).
+      - name: Build and sign the Share extension of macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version build-identity.json)
+          out="${RUNNER_TEMP}/share-extension"
+          bash macos/PrendersShare/build.sh "${TRIPLE%%-*}" "$APPLE_TEAM_ID" "$version" "$out"
+          keychain="${RUNNER_TEMP}/share-sign.keychain-db"
+          cert="${RUNNER_TEMP}/share-sign.p12"
+          trap 'rm -f "$cert"; security delete-keychain "$keychain" || true' EXIT
+          keychain_password=$(openssl rand -hex 24)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$cert"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          codesign --force --options runtime --timestamp --keychain "$keychain" \
+            --entitlements "$out/PrendersShare.entitlements" \
+            --sign "$APPLE_SIGNING_IDENTITY" "$out/PrendersShare.appex"
+          codesign --verify --strict "$out/PrendersShare.appex"
+          /usr/libexec/PlistBuddy \
+            -c "Add :com.apple.security.application-groups array" \
+            -c "Add :com.apple.security.application-groups:0 string ${APPLE_TEAM_ID}.com.cc-chatman.desktop" \
+            src-tauri/Entitlements.plist
+          echo "SHARE_APPEX=$out/PrendersShare.appex" >> "$GITHUB_ENV"
       # The Rust tests run in the test job `rust`, not here (OD7 of the process rework).
       # `tauri.conf.json` has no version (plan-r3 7.1). The bundle takes the version of the
       # identity through `--config`, so the file names and the installer carry it.
@@ -1186,7 +1229,8 @@ jobs:
       # repository, because the releases are here.
       # Next-batch plan, N11, item 4: on macOS the file also sets the Developer ID identity,
       # so the release does not depend on the order of the env value and the "-" of
-      # `tauri.conf.json`.
+      # `tauri.conf.json`. Design-mac-share: on macOS it also gives Tauri the signed Share
+      # extension of the step above (`bundle.macOS.files`).
       - name: Write the version of the bundle
         shell: bash
         env:
@@ -1201,8 +1245,8 @@ jobs:
               echo "bundle: the secret APPLE_SIGNING_IDENTITY is empty, so the macOS bundle cannot be signed." >&2
               exit 1
             fi
-            jq -n --arg v "$version" --arg endpoint "$endpoint" --arg identity "$SIGNING_IDENTITY" \
-              '{version: $v, bundle: {createUpdaterArtifacts: true, macOS: {signingIdentity: $identity}}, plugins: {updater: {endpoints: [$endpoint]}}}' \
+            jq -n --arg v "$version" --arg endpoint "$endpoint" --arg identity "$SIGNING_IDENTITY" --arg appex "$SHARE_APPEX" \
+              '{version: $v, bundle: {createUpdaterArtifacts: true, macOS: {signingIdentity: $identity, files: {"PlugIns/PrendersShare.appex": $appex}}}, plugins: {updater: {endpoints: [$endpoint]}}}' \
               > "${RUNNER_TEMP}/tauri-version.json"
           else
             jq -n --arg v "$version" --arg endpoint "$endpoint" \
