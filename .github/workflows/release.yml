@@ -1203,14 +1203,24 @@ jobs:
           bash macos/PrendersShare/build.sh "${TRIPLE%%-*}" "$APPLE_TEAM_ID" "$version" "$out"
           keychain="${RUNNER_TEMP}/share-sign.keychain-db"
           cert="${RUNNER_TEMP}/share-sign.p12"
-          trap 'rm -f "$cert"; security delete-keychain "$keychain" || true' EXIT
+          # The keychain steps of the Tauri signer (tauri-macos-sign, keychain.rs), with its add of
+          # the keychain to the user search list: without that add, codesign answered "The
+          # specified item could not be found in the keychain" (v0.54.0-rc2). The exit puts the
+          # old list back.
+          searched=()
+          while IFS= read -r entry; do
+            entry="${entry//\"/}"; entry="${entry#"${entry%%[![:space:]]*}"}"
+            [ -n "$entry" ] && searched+=("$entry")
+          done < <(security list-keychains -d user)
+          trap 'rm -f "$cert"; security list-keychains -d user -s "${searched[@]}"; security delete-keychain "$keychain" || true' EXIT
           keychain_password=$(openssl rand -hex 24)
           printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$cert"
           security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$cert" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security import "$cert" -f pkcs12 -t agg -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          security set-keychain-settings -t 3600 -u "$keychain"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "${searched[@]}" "$keychain"
           codesign --force --options runtime --timestamp --keychain "$keychain" \
             --entitlements "$out/PrendersShare.entitlements" \
             --sign "$APPLE_SIGNING_IDENTITY" "$out/PrendersShare.appex"
