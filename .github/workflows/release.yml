@@ -1341,13 +1341,20 @@ jobs:
           sudo pfctl -E
       # The system packages of a Tauri build on Linux: the Debian list of the Tauri
       # prerequisites (https://v2.tauri.app/start/prerequisites/; fact E3 of the Linux build
-      # design).
+      # design). The bundle also needs patchelf: scripts/appimage-patchelf.sh runs
+      # /usr/bin/patchelf, and the gstreamer plugin of Tauri stops when patchelf is not on the
+      # PATH. readelf of that script is in binutils (a part of build-essential).
       - name: Install the Linux build packages
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      # linuxdeploy runs the program in $PATCHELF for each rpath change. A Bun program gets no
+      # rpath (scripts/appimage-patchelf.sh; fact J19 of the Linux build design).
+      - name: Give linuxdeploy the patchelf of the AppImage build
+        if: runner.os == 'Linux'
+        run: echo "PATCHELF=${GITHUB_WORKSPACE}/scripts/appimage-patchelf.sh" >> "$GITHUB_ENV"
       - name: Build Tauri bundle
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
@@ -1366,8 +1373,10 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        # Linux: --verbose, because Tauri shows the output of linuxdeploy only in a verbose
+        # build (fact J19 of the Linux build design).
         with:
-          args: --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }} --config ${{ runner.temp }}/tauri-version.json
+          args: --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }} --config ${{ runner.temp }}/tauri-version.json${{ runner.os == 'Linux' && ' --verbose' || '' }}
       # Next-batch plan, N11, item 7: the signature of the `.app` (Developer ID of the
       # team, notarisation ticket, Gatekeeper), and the SIGNED Bun binaries inside it start
       # under the hardened runtime (a Bun binary without the JIT entitlement stops).
@@ -1384,6 +1393,27 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: bun scripts/check-keeper-starts.ts "src-tauri/target/${{ matrix.triple }}/release/bundle/macos/Prenders.app/Contents/MacOS/chatman-keeper"
+      # linuxdeploy sets an rpath on each program of the AppImage except a Bun program (fact
+      # J19 of the Linux build design). The check unpacks the AppImage. The server in it must
+      # be the same file as the built server, and the keeper in it must start.
+      - name: The server and the keeper inside the AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=("${GITHUB_WORKSPACE}/src-tauri/target/${TRIPLE}/release/bundle/appimage/"*.AppImage)
+          if [ "${#images[@]}" -ne 1 ]; then
+            echo "bundle: the appimage folder must hold exactly one AppImage; found ${#images[@]}" >&2
+            exit 1
+          fi
+          root="${RUNNER_TEMP}/appimage-root"
+          mkdir -p "$root"
+          (cd "$root" && "${images[0]}" --appimage-extract > /dev/null)
+          cmp "src-tauri/binaries/chatman-${TRIPLE}" "${root}/squashfs-root/usr/bin/chatman"
+          bun scripts/check-keeper-starts.ts "${root}/squashfs-root/usr/bin/chatman-keeper"
       - name: Remove the notarisation key
         if: always() && runner.os == 'macOS'
         run: rm -f "${RUNNER_TEMP}/notarisation-key.p8"
