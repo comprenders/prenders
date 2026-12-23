@@ -641,9 +641,26 @@ jobs:
           SMOKE_UNIT: '0'
         run: .\.github\smoke-windows\check-scripts.ps1
 
+      # Unit 2 runs the sidecar build, which also builds the keeper, the Rust program of
+      # `rust/keeper`, with `cargo build --release --target x86_64-pc-windows-msvc` (design
+      # rust-backend-2026-12-23, step 2).
+      - name: Install Rust toolchain
+        id: rust
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          # With a commit hash in `uses:` the action cannot take the toolchain from the
+          # ref name, so the floating `stable` is named here (plan-r3 L1001).
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - name: Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          # The Cargo workspace of the Rust programs (`rust`); this job builds no app.
+          workspaces: rust
+
       - name: Unit 2 - build the Windows sidecar and check its exact path
         id: build
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.rust.outcome == 'success' }}
         timeout-minutes: 10
         env:
           SMOKE_UNIT: '2'
@@ -898,6 +915,25 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: bun install --frozen-lockfile
+      # The sidecar build also builds the keeper, the Rust program of `rust/keeper`, with
+      # `cargo build --release --target <triple>` (design rust-backend-2026-12-23, step 2), so
+      # the toolchain and the cache come before it.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          # With a commit hash in `uses:` the action cannot take the toolchain from the
+          # ref name, so the floating `stable` is named here (plan-r3 L1001).
+          toolchain: stable
+          targets: ${{ matrix.triple }}
+          # Clippy of the Rust programs of `rust/` (the step "Clippy of the Rust programs").
+          components: clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          # The two Cargo workspaces: the app (`src-tauri`) and the Rust programs (`rust`).
+          workspaces: |
+            src-tauri
+            rust
       - name: Build backend sidecar
         working-directory: backend
         env:
@@ -918,17 +954,6 @@ jobs:
           CHATMAN_RELEASE_REPO: ${{ github.repository }}
           CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
         run: npm run build
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-        with:
-          # With a commit hash in `uses:` the action cannot take the toolchain from the
-          # ref name, so the floating `stable` is named here (plan-r3 L1001).
-          toolchain: stable
-          targets: ${{ matrix.triple }}
-      - name: Rust cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-        with:
-          workspaces: src-tauri
       # The system packages of a Tauri build on Linux: the Debian list of the Tauri
       # prerequisites (https://v2.tauri.app/start/prerequisites/; fact E3 of the Linux build
       # design). Before the start note, so the time record holds the tests only.
@@ -938,6 +963,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      # Before the start note, so the time record holds the tests only. `-D warnings`: a
+      # warning of clippy fails the job (design rust-backend-2026-12-23, step 2).
+      - name: Clippy of the Rust programs
+        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
       # cargo test on stable Rust gives no time for each case, so the record of this job holds
       # the time of the test step only (testing.md 2a).
       - name: Note the start of the Rust tests
@@ -945,6 +974,8 @@ jobs:
         run: echo "RUST_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Test Rust
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Test the Rust programs
+        run: cargo test --manifest-path rust/Cargo.toml --locked
       - name: Write the time of the Rust tests
         if: ${{ !cancelled() }}
         shell: bash
@@ -1158,6 +1189,23 @@ jobs:
           umask 077
           printf '%s\n' "$APPLE_API_KEY_P8" > "$key"
           echo "APPLE_API_KEY_PATH=${key}" >> "$GITHUB_ENV"
+      # The sidecar build also builds the keeper, the Rust program of `rust/keeper`, with
+      # `cargo build --release --target <triple>` (design rust-backend-2026-12-23, step 2), so
+      # the toolchain and the cache come before it.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          # With a commit hash in `uses:` the action cannot take the toolchain from the
+          # ref name, so the floating `stable` is named here (plan-r3 L1001).
+          toolchain: stable
+          targets: ${{ matrix.triple }}
+      - name: Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          # The two Cargo workspaces: the app (`src-tauri`) and the Rust programs (`rust`).
+          workspaces: |
+            src-tauri
+            rust
       - name: Build backend sidecar
         working-directory: backend
         env:
@@ -1187,17 +1235,6 @@ jobs:
           CHATMAN_RELEASE_REPO: ${{ github.repository }}
           CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
         run: npm run build
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-        with:
-          # With a commit hash in `uses:` the action cannot take the toolchain from the
-          # ref name, so the floating `stable` is named here (plan-r3 L1001).
-          toolchain: stable
-          targets: ${{ matrix.triple }}
-      - name: Rust cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-        with:
-          workspaces: src-tauri
       # Design-mac-share 2026-12-22: "Prenders" in the Share menu of macOS. The Share extension
       # is built for the arch of the leg (`macos/PrendersShare/build.sh`) and signed here with
       # its own entitlements (the sandbox and the app group of the team), in a temporary
@@ -1456,6 +1493,21 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: bun install --frozen-lockfile
+      # The sidecar build also builds the keeper, the Rust program of `rust/keeper`, with
+      # `cargo build --release --target <triple>` (design rust-backend-2026-12-23, step 2), so
+      # the toolchain and the cache come before it.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          # With a commit hash in `uses:` the action cannot take the toolchain from the
+          # ref name, so the floating `stable` is named here (plan-r3 L1001).
+          toolchain: stable
+          targets: ${{ matrix.triple }}
+      - name: Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          # The Cargo workspace of the Rust programs (`rust`); this job builds no app.
+          workspaces: rust
       - name: Build backend sidecar
         working-directory: backend
         env:
