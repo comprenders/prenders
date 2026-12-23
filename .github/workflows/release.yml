@@ -1345,7 +1345,7 @@ jobs:
       # prerequisites (https://v2.tauri.app/start/prerequisites/; fact E3 of the Linux build
       # design). The bundle also needs patchelf: scripts/appimage-patchelf.sh runs
       # /usr/bin/patchelf, and the gstreamer plugin of Tauri stops when patchelf is not on the
-      # PATH. readelf of that script is in binutils (a part of build-essential).
+      # PATH. readelf, which that script also runs, is on the runner (probe run 51241033281).
       - name: Install the Linux build packages
         if: runner.os == 'Linux'
         run: |
@@ -1353,10 +1353,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       # linuxdeploy runs the program in $PATCHELF for each rpath change. A Bun program gets no
-      # rpath (scripts/appimage-patchelf.sh; fact J19 of the Linux build design).
+      # rpath (scripts/appimage-patchelf.sh; fact J19 of the Linux build design). linuxdeploy
+      # does not stop when an rpath change fails, so this step stops when a program is missing.
       - name: Give linuxdeploy the patchelf of the AppImage build
         if: runner.os == 'Linux'
-        run: echo "PATCHELF=${GITHUB_WORKSPACE}/scripts/appimage-patchelf.sh" >> "$GITHUB_ENV"
+        run: |
+          set -euo pipefail
+          stand_in=$(realpath -e scripts/appimage-patchelf.sh)
+          test -x "$stand_in"
+          test -x /usr/bin/patchelf
+          echo "PATCHELF=${stand_in}" >> "$GITHUB_ENV"
       - name: Build Tauri bundle
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
@@ -1399,9 +1405,10 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: bun scripts/check-keeper-starts.ts "src-tauri/target/${{ matrix.triple }}/release/bundle/macos/Prenders.app/Contents/MacOS/chatman-keeper"
-      # linuxdeploy sets an rpath on each program of the AppImage except a Bun program (fact
-      # J19 of the Linux build design). The check unpacks the AppImage. The server in it must
-      # be the same file as the built server, and the keeper in it must start.
+      # scripts/appimage-patchelf.sh does not set the rpath of a Bun program, and linuxdeploy
+      # sets an rpath on each other program (fact J19 of the Linux build design). The check
+      # unpacks the AppImage. The server in it must be the same file as the built server, and
+      # the keeper in it must start.
       - name: The server and the keeper inside the AppImage
         if: runner.os == 'Linux'
         shell: bash
