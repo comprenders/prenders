@@ -766,10 +766,18 @@ jobs:
           IDENTITY: ${{ needs.resolve.outputs.identity }}
         run: node scripts/build-identity.mjs --from "$IDENTITY"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: node
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: manager/web/package-lock.json
+      # The generated TS of the sentence data modules is current (design rust-backend-2026-12-23,
+      # code review F4): `--check-ts` fails on a stale or orphan `.gen.ts` file, on a hand module
+      # with no `export *` of its generated file, and on a hand export that hides a generated
+      # name. The script imports only Node modules and the data modules, so it needs Node only.
+      - name: Check the generated sentence TS
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node scripts/build-native-sentences.mjs --check-ts
       - name: Install frontend dependencies
         id: web-deps
         working-directory: manager/web
