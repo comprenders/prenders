@@ -284,7 +284,7 @@ jobs:
       # jobs, and neither a package job nor `publish` waits for them.
       - name: Each package job needs every test job
         env:
-          PACKAGE_JOBS: '["bundle", "android", "android-sign"]'
+          PACKAGE_JOBS: '["bundle", "server-package", "android", "android-sign"]'
           RECORD_JOBS: '["slowest"]'
         run: |
           set -euo pipefail
@@ -877,6 +877,8 @@ jobs:
             triple: x86_64-apple-darwin
           - os: windows-latest
             triple: x86_64-pc-windows-msvc
+          - os: ubuntu-22.04
+            triple: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -927,6 +929,15 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: src-tauri
+      # The system packages of a Tauri build on Linux: the Debian list of the Tauri
+      # prerequisites (https://v2.tauri.app/start/prerequisites/; fact E3 of the Linux build
+      # design). Before the start note, so the time record holds the tests only.
+      - name: Install the Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       # cargo test on stable Rust gives no time for each case, so the record of this job holds
       # the time of the test step only (testing.md 2a).
       - name: Note the start of the Rust tests
@@ -1060,8 +1071,8 @@ jobs:
     needs: [resolve, workflow-guards, static-rules, backend, smoke-windows, frontend, python, rust, android-test]
     runs-on: ${{ matrix.os }}
     # Next-batch plan, N11: the GitHub environment `release-signing` holds the seven Apple
-    # secrets. Only the macOS legs get it; the Windows leg has an empty name, so no
-    # environment and no Apple secret.
+    # secrets. Only the macOS legs get it; the Windows and Linux legs have an empty name, so
+    # no environment and no Apple secret.
     environment: ${{ matrix.environment }}
     timeout-minutes: 90
     strategy:
@@ -1093,6 +1104,16 @@ jobs:
               src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe.sig
               src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
               src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi.sig
+          # The desktop app of Linux: one AppImage for x86_64, built on the oldest base system
+          # that it supports (fact E4 of the Linux build design). The AppImage is also the
+          # update file of Linux (fact E6).
+          - os: ubuntu-22.04
+            triple: x86_64-unknown-linux-gnu
+            bundles: appimage
+            environment: ""
+            artifact_glob: |-
+              src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
+              src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage.sig
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -1144,7 +1165,7 @@ jobs:
           CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
         run: bun run build:sidecar:${{ matrix.triple }}
       - name: The built server starts
-        if: runner.os == 'macOS'
+        if: runner.os != 'Windows'
         run: scripts/check-sidecar-starts.sh "src-tauri/binaries/chatman-${{ matrix.triple }}"
       # The keeper (the process that holds a kept run) must start, read its hello, start
       # a child, move one line and end, on each leg, the Windows leg too. Its child is the
@@ -1281,6 +1302,15 @@ jobs:
           set -euo pipefail
           echo "block return out quick proto udp from any to any port 443" | sudo pfctl -f -
           sudo pfctl -E
+      # The system packages of a Tauri build on Linux: the Debian list of the Tauri
+      # prerequisites (https://v2.tauri.app/start/prerequisites/; fact E3 of the Linux build
+      # design).
+      - name: Install the Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - name: Build Tauri bundle
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
@@ -1291,7 +1321,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Next-batch plan, N11, item 5: Tauri signs, notarises and staples the `.app` on
           # the macOS legs. APPLE_API_KEY_PATH comes from the step "Write the notarisation
-          # key". The Windows leg has no environment, so these values are empty there.
+          # key". The Windows and Linux legs have no environment, so these values are empty
+          # there.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -1381,6 +1412,81 @@ jobs:
         with:
           name: bundle-${{ matrix.triple }}
           path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
+          retention-days: 2
+
+  # The Linux server package (Linux server design, point 7): the server and the keeper of one
+  # Linux machine, the web build, the assets and the unit, packed by `scripts/server/pack.mjs`.
+  # A package job, so it starts after every test job, as `bundle` does. Each leg runs on a
+  # free standard runner of its machine (fact F7 of the Linux build design), so the start
+  # checks run the built server and keeper. The artifact name starts with `bundle-`, so
+  # `publish` downloads it with the bundles, and `check-release-set.sh` checks the two
+  # package names.
+  server-package:
+    name: server-package (${{ matrix.triple }})
+    needs: [resolve, workflow-guards, static-rules, backend, smoke-windows, frontend, python, rust, android-test]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            triple: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            triple: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ secrets.SOURCE_REPO }}
+          ssh-key: ${{ secrets.SOURCE_DEPLOY_KEY }}
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - name: Write the build identity of the tag
+        shell: bash
+        env:
+          IDENTITY: ${{ needs.resolve.outputs.identity }}
+        run: node scripts/build-identity.mjs --from "$IDENTITY"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        # The Bun of the build: the file .bun-version of the source.
+        with:
+          bun-version-file: .bun-version
+      - name: Install backend dependencies
+        working-directory: backend
+        run: bun install --frozen-lockfile
+      - name: Build backend sidecar
+        working-directory: backend
+        env:
+          CHATMAN_RELEASE_REPO: ${{ github.repository }}
+          CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: bun run build:sidecar:${{ matrix.triple }}
+      - name: The built server starts
+        run: scripts/check-sidecar-starts.sh "src-tauri/binaries/chatman-${{ matrix.triple }}"
+      - name: The built keeper starts
+        shell: bash
+        run: bun scripts/check-keeper-starts.ts "src-tauri/binaries/chatman-keeper-${{ matrix.triple }}"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: manager/web/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: manager/web
+        run: npm ci
+      - name: Build frontend
+        working-directory: manager/web
+        env:
+          CHATMAN_RELEASE_REPO: ${{ github.repository }}
+          CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: npm run build
+      - name: Pack the server package
+        run: node scripts/server/pack.mjs "${{ matrix.triple }}" "${RUNNER_TEMP}/server-package"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bundle-server-${{ matrix.triple }}
+          path: ${{ runner.temp }}/server-package/*.tar.gz
           if-no-files-found: error
           retention-days: 2
 
@@ -1617,7 +1723,7 @@ jobs:
   # group; the newer candidate replaces the draft of the older one.
   publish:
     name: publish
-    needs: [resolve, workflow-guards, static-rules, backend, smoke-windows, frontend, python, rust, android-test, bundle, android, android-sign]
+    needs: [resolve, workflow-guards, static-rules, backend, smoke-windows, frontend, python, rust, android-test, bundle, server-package, android, android-sign]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
