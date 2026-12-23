@@ -771,13 +771,6 @@ jobs:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: manager/web/package-lock.json
-      # The generated TS of the sentence data modules is current (design rust-backend-2026-12-23,
-      # code review F4): `--check-ts` fails on a stale or orphan `.gen.ts` file, on a hand module
-      # with no `export *` of its generated file, and on a hand export that hides a generated
-      # name. The script imports only Node modules and the data modules, so it needs Node only.
-      - name: Check the generated sentence TS
-        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        run: node scripts/build-native-sentences.mjs --check-ts
       - name: Install frontend dependencies
         id: web-deps
         working-directory: manager/web
@@ -795,6 +788,20 @@ jobs:
         run: bun install --frozen-lockfile
       # Each check runs when its setup passed, so one failed check does not hide the result
       # of the next one (OD7 of the process rework, round 3). The form of `smoke-windows`.
+      # The generated TS of the sentence data modules is current (design rust-backend-2026-12-23,
+      # code review F4): `--check-ts` fails on a stale or orphan `.gen.ts` file, on a hand module
+      # with no `export *` of its generated file, and on a hand export that hides a generated
+      # name. The script imports only Node modules and the data modules, so it needs Node only.
+      - name: Check the generated sentence TS
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node scripts/build-native-sentences.mjs --check-ts
+      # No hand code of a sentence module that the server reaches holds a text (second code
+      # review of design rust-backend-2026-12-23): every such text is an entry of a data module.
+      # The script reads the TS program of `backend/src` with the TypeScript of
+      # `backend/node_modules`, so it needs the backend packages.
+      - name: Check that the server texts are in the sentence data
+        if: ${{ !cancelled() && steps.backend-deps.outcome == 'success' }}
+        run: node scripts/server-hand-texts.mjs
       # The build is a check here (it type-checks); no later step reads `dist`.
       - name: Build frontend
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' && steps.backend-deps.outcome == 'success' }}
