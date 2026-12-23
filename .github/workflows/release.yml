@@ -661,7 +661,9 @@ jobs:
       - name: Unit 2 - build the Windows sidecar and check its exact path
         id: build
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.rust.outcome == 'success' }}
-        timeout-minutes: 10
+        # The step builds the Rust keeper with no cache on the first run. No Windows build of
+        # it was measured; a clean release build on a 4-core laptop took 76.5 s (290 s of CPU).
+        timeout-minutes: 20
         env:
           SMOKE_UNIT: '2'
         run: .\.github\smoke-windows\assert-sidecar-build.ps1 -RepoRoot "${{ github.workspace }}"
@@ -1378,8 +1380,12 @@ jobs:
         with:
           args: --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }} --config ${{ runner.temp }}/tauri-version.json${{ runner.os == 'Linux' && ' --verbose' || '' }}
       # Next-batch plan, N11, item 7: the signature of the `.app` (Developer ID of the
-      # team, notarisation ticket, Gatekeeper), and the SIGNED Bun binaries inside it start
-      # under the hardened runtime (a Bun binary without the JIT entitlement stops).
+      # team, notarisation ticket, Gatekeeper), and the SIGNED programs inside it start under
+      # the hardened runtime: the server `chatman`, a Bun binary (without the JIT entitlement
+      # it stops), and the keeper `chatman-keeper`, a Rust program since design
+      # rust-backend-2026-12-23, step 2. Tauri signs each `externalBin` program with the one
+      # `src-tauri/Entitlements.plist` (tauri-bundler `bundle/macos/sign.rs`, `sign`), so the
+      # keeper also gets the JIT entitlements, which it does not need.
       - name: Verify the signature of the macOS app
         if: runner.os == 'macOS'
         env:
