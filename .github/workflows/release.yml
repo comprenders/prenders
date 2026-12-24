@@ -802,6 +802,13 @@ jobs:
       - name: Check that the server texts are in the sentence data
         if: ${{ !cancelled() && steps.backend-deps.outcome == 'success' }}
         run: node scripts/server-hand-texts.mjs
+      # The page texts of each language have the same entries, plural forms and values, and
+      # each text code of the server has its entry with its value names (i18n design
+      # 2026-12-23). The script runs with Bun, because it imports the TS module of the text
+      # codes, and that module imports zod of `backend/node_modules`.
+      - name: Check the page texts
+        if: ${{ !cancelled() && steps.backend-deps.outcome == 'success' }}
+        run: bun scripts/check-i18n.mjs
       # The build is a check here (it type-checks); no later step reads `dist`.
       - name: Build frontend
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' && steps.backend-deps.outcome == 'success' }}
