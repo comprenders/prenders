@@ -983,6 +983,15 @@ jobs:
         run: echo "RUST_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Test Rust
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      # One rustc of the crate `app` takes 11.2 to 12.7 GB, and `cargo test` compiles the
+      # library and its test target at the same time. Two such rustc do not fit in the 16 GB of
+      # the runner (rc1 of 0.57.2, exit code 143). On the check host (12 GB limit,
+      # line-tables-only, no incremental) one step was stopped at -j 4 and at -j 2; with the
+      # test target of the library of `app` first, the two steps passed at -j 4 (peak 12.0 GB
+      # and 11.2 GB). This step selects all members, as the next step does, so the features are
+      # the same and the next step builds the test target of `app` no second time.
+      - name: Build the test targets of the Rust libraries
+        run: cargo test --manifest-path rust/Cargo.toml --locked --workspace --lib --no-run
       - name: Test the Rust programs
         run: cargo test --manifest-path rust/Cargo.toml --locked
       - name: Write the time of the Rust tests
