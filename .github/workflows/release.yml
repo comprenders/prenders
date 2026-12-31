@@ -890,21 +890,38 @@ jobs:
     name: rust (${{ matrix.triple }})
     needs: resolve
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Measured in rc3 of 0.57.2 (run 52954557186): the job on macos-15-intel took 60 minutes up
+    # to the end of the Rust tests, with the Rust cache (clippy 11 min, the test target of the
+    # library of `app` 23 min, the other test targets and the tests 16 min). The limit is that
+    # time with a margin; a limit that cancels the job also skips the save of the cache.
+    timeout-minutes: 90
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          # aarch64-apple-darwin: clippy only, as a cross target on the Intel runner. The macos-15
+          # runner (arm64) has 7 GB of memory, and one rustc of the test target of `app` takes 11
+          # to 13 GB; in rc3 its job also got no runner ("The job was not acquired by Runner of
+          # type hosted even after multiple attempts"). The job bundle still builds and signs the
+          # aarch64 app; the macOS tests run on x86_64.
+          - os: macos-15-intel
             triple: aarch64-apple-darwin
+            tests: false
+            clippy-target: --target aarch64-apple-darwin
           - os: macos-15-intel
             triple: x86_64-apple-darwin
+            tests: true
+            clippy-target: ''
           - os: windows-latest
             triple: x86_64-pc-windows-msvc
+            tests: true
+            clippy-target: ''
           - os: ubuntu-22.04
             triple: x86_64-unknown-linux-gnu
+            tests: true
+            clippy-target: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -944,6 +961,7 @@ jobs:
             src-tauri
             rust
       - name: Build backend sidecar
+        if: ${{ matrix.tests }}
         working-directory: backend
         env:
           CHATMAN_RELEASE_REPO: ${{ github.repository }}
@@ -955,9 +973,11 @@ jobs:
           cache: npm
           cache-dependency-path: manager/web/package-lock.json
       - name: Install frontend dependencies
+        if: ${{ matrix.tests }}
         working-directory: manager/web
         run: npm ci
       - name: Build frontend
+        if: ${{ matrix.tests }}
         working-directory: manager/web
         env:
           CHATMAN_RELEASE_REPO: ${{ github.repository }}
@@ -975,13 +995,15 @@ jobs:
       # Before the start note, so the time record holds the tests only. `-D warnings`: a
       # warning of clippy fails the job (design rust-backend-2026-12-23, step 2).
       - name: Clippy of the Rust programs
-        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path rust/Cargo.toml --all-targets --locked ${{ matrix.clippy-target }} -- -D warnings
       # cargo test on stable Rust gives no time for each case, so the record of this job holds
       # the time of the test step only (testing.md 2a).
       - name: Note the start of the Rust tests
+        if: ${{ matrix.tests }}
         shell: bash
         run: echo "RUST_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Test Rust
+        if: ${{ matrix.tests }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       # One rustc of the crate `app` takes 11.2 to 12.7 GB, and `cargo test` compiles the
       # library and its test target at the same time. Two such rustc do not fit in the 16 GB of
@@ -991,11 +1013,18 @@ jobs:
       # and 11.2 GB). This step selects all members, as the next step does, so the features are
       # the same and the next step builds the test target of `app` no second time.
       - name: Build the test targets of the Rust libraries
+        if: ${{ matrix.tests }}
         run: cargo test --manifest-path rust/Cargo.toml --locked --workspace --lib --no-run
+      # `--nocapture`: each failure prints its message at once, not at the end of the run. In
+      # rc3 one test hung on Windows until the job limit, and the messages of 119 failed tests
+      # were never printed. The step limit stops a hang (rc3 on macos-15-intel: this step took
+      # 16 minutes), so the steps after it and the save of the cache still run.
       - name: Test the Rust programs
-        run: cargo test --manifest-path rust/Cargo.toml --locked
+        if: ${{ matrix.tests }}
+        timeout-minutes: 30
+        run: cargo test --manifest-path rust/Cargo.toml --locked -- --nocapture
       - name: Write the time of the Rust tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.tests }}
         shell: bash
         env:
           TRIPLE: ${{ matrix.triple }}
@@ -1008,7 +1037,7 @@ jobs:
           '
       # The time record of the job, for the job `slowest` (testing.md 2a).
       - name: Upload the time record
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.tests }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: record-rust-${{ matrix.triple }}
