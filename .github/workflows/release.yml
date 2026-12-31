@@ -641,9 +641,11 @@ jobs:
           SMOKE_UNIT: '0'
         run: .\.github\smoke-windows\check-scripts.ps1
 
-      # Unit 2 runs the sidecar build, which also builds the keeper, the Rust program of
-      # `rust/keeper`, with `cargo build --release --target x86_64-pc-windows-msvc` (design
-      # rust-backend-2026-12-23, step 2).
+      # Unit 2 runs `scripts/build-programs.mjs` of the source, which builds the server and the
+      # keeper, the Rust programs of `rust/`, with `cargo build --release --target
+      # x86_64-pc-windows-msvc` (design rust-backend-2026-12-23, point 3; `rust/SWITCH.md`).
+      # The wire step of `rust/wire/build.rs` runs Bun with the backend packages, so Bun and
+      # its install stay before it.
       - name: Install Rust toolchain
         id: rust
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
@@ -661,9 +663,9 @@ jobs:
       - name: Unit 2 - build the Windows sidecar and check its exact path
         id: build
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.rust.outcome == 'success' }}
-        # The step builds the Rust keeper with no cache on the first run. No Windows build of
-        # it was measured; a clean release build on a 4-core laptop took 76.5 s (290 s of CPU).
-        timeout-minutes: 20
+        # The step builds the Rust server and keeper with no cache on the first run. No Windows
+        # release build of the server was measured.
+        timeout-minutes: 40
         env:
           SMOKE_UNIT: '2'
         run: .\.github\smoke-windows\assert-sidecar-build.ps1 -RepoRoot "${{ github.workspace }}"
@@ -941,9 +943,10 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: bun install --frozen-lockfile
-      # The sidecar build also builds the keeper, the Rust program of `rust/keeper`, with
-      # `cargo build --release --target <triple>` (design rust-backend-2026-12-23, step 2), so
-      # the toolchain and the cache come before it.
+      # `scripts/build-programs.mjs` of the source builds the server and the keeper, the Rust
+      # programs of `rust/`, with `cargo build --release --target <triple>` (design
+      # rust-backend-2026-12-23, point 3; `rust/SWITCH.md`), so the toolchain, the cache and
+      # the Node of the script come before it.
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
@@ -960,18 +963,17 @@ jobs:
           workspaces: |
             src-tauri
             rust
-      - name: Build backend sidecar
-        if: ${{ matrix.tests }}
-        working-directory: backend
-        env:
-          CHATMAN_RELEASE_REPO: ${{ github.repository }}
-          CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
-        run: bun run build:sidecar:${{ matrix.triple }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: manager/web/package-lock.json
+      - name: Build the server and the keeper
+        if: ${{ matrix.tests }}
+        env:
+          CHATMAN_RELEASE_REPO: ${{ github.repository }}
+          CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: node scripts/build-programs.mjs ${{ matrix.triple }}
       - name: Install frontend dependencies
         if: ${{ matrix.tests }}
         working-directory: manager/web
@@ -1236,9 +1238,11 @@ jobs:
           umask 077
           printf '%s\n' "$APPLE_API_KEY_P8" > "$key"
           echo "APPLE_API_KEY_PATH=${key}" >> "$GITHUB_ENV"
-      # The sidecar build also builds the keeper, the Rust program of `rust/keeper`, with
-      # `cargo build --release --target <triple>` (design rust-backend-2026-12-23, step 2), so
-      # the toolchain and the cache come before it.
+      # `scripts/build-programs.mjs` of the source builds the server and the keeper, the Rust
+      # programs of `rust/`, with `cargo build --release --target <triple>` (design
+      # rust-backend-2026-12-23, point 3; `rust/SWITCH.md`), so the toolchain, the cache and
+      # the Node of the script come before it. The wire step of `rust/wire/build.rs` runs Bun
+      # with the backend packages.
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
@@ -1253,12 +1257,16 @@ jobs:
           workspaces: |
             src-tauri
             rust
-      - name: Build backend sidecar
-        working-directory: backend
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: manager/web/package-lock.json
+      - name: Build the server and the keeper
         env:
           CHATMAN_RELEASE_REPO: ${{ github.repository }}
           CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
-        run: bun run build:sidecar:${{ matrix.triple }}
+        run: node scripts/build-programs.mjs ${{ matrix.triple }}
       - name: The built server starts
         if: runner.os != 'Windows'
         run: scripts/check-sidecar-starts.sh "src-tauri/binaries/chatman-${{ matrix.triple }}"
@@ -1268,11 +1276,6 @@ jobs:
       - name: The built keeper starts
         shell: bash
         run: bun scripts/check-keeper-starts.ts "src-tauri/binaries/chatman-keeper-${{ matrix.triple }}${{ runner.os == 'Windows' && '.exe' || '' }}"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: manager/web/package-lock.json
       - name: Install frontend dependencies
         working-directory: manager/web
         run: npm ci
@@ -1388,26 +1391,16 @@ jobs:
           sudo pfctl -E
       # The system packages of a Tauri build on Linux: the Debian list of the Tauri
       # prerequisites (https://v2.tauri.app/start/prerequisites/; fact E3 of the Linux build
-      # design). The bundle also needs patchelf: scripts/appimage-patchelf.sh runs
-      # /usr/bin/patchelf, and the gstreamer plugin of Tauri stops when patchelf is not on the
-      # PATH. readelf, which that script also runs, is on the runner (probe run 51241033281).
+      # design). The bundle also needs patchelf: the gstreamer plugin of Tauri stops when
+      # patchelf is not on the PATH. linuxdeploy sets an rpath on each program in usr/bin; the
+      # server and the keeper are Rust programs, so no stand-in is needed (the stand-in of the
+      # Bun server, fact J19 of the Linux build design, went with the switch, `rust/SWITCH.md`).
       - name: Install the Linux build packages
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      # linuxdeploy runs the program in $PATCHELF for each rpath change. A Bun program gets no
-      # rpath (scripts/appimage-patchelf.sh; fact J19 of the Linux build design). linuxdeploy
-      # does not stop when an rpath change fails, so this step stops when a program is missing.
-      - name: Give linuxdeploy the patchelf of the AppImage build
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          stand_in=$(realpath -e scripts/appimage-patchelf.sh)
-          test -x "$stand_in"
-          test -x /usr/bin/patchelf
-          echo "PATCHELF=${stand_in}" >> "$GITHUB_ENV"
       - name: Build Tauri bundle
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
@@ -1432,11 +1425,11 @@ jobs:
           args: --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }} --config ${{ runner.temp }}/tauri-version.json${{ runner.os == 'Linux' && ' --verbose' || '' }}
       # Next-batch plan, N11, item 7: the signature of the `.app` (Developer ID of the
       # team, notarisation ticket, Gatekeeper), and the SIGNED programs inside it start under
-      # the hardened runtime: the server `chatman`, a Bun binary (without the JIT entitlement
-      # it stops), and the keeper `chatman-keeper`, a Rust program since design
-      # rust-backend-2026-12-23, step 2. Tauri signs each `externalBin` program with the one
-      # `src-tauri/Entitlements.plist` (tauri-bundler `bundle/macos/sign.rs`, `sign`), so the
-      # keeper also gets the JIT entitlements, which it does not need.
+      # the hardened runtime: the server `chatman` and the keeper `chatman-keeper`, the Rust
+      # programs of `rust/` (design rust-backend-2026-12-23; `rust/SWITCH.md`). Tauri signs each
+      # `externalBin` program with the one `src-tauri/Entitlements.plist` (tauri-bundler
+      # `bundle/macos/sign.rs`, `sign`), so both programs get the JIT entitlements, which they do
+      # not need.
       - name: Verify the signature of the macOS app
         if: runner.os == 'macOS'
         env:
@@ -1450,10 +1443,9 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: bun scripts/check-keeper-starts.ts "src-tauri/target/${{ matrix.triple }}/release/bundle/macos/Prenders.app/Contents/MacOS/chatman-keeper"
-      # scripts/appimage-patchelf.sh does not set the rpath of a Bun program, and linuxdeploy
-      # sets an rpath on each other program (fact J19 of the Linux build design). The check
-      # unpacks the AppImage. The server in it must be the same file as the built server, and
-      # the keeper in it must start.
+      # linuxdeploy sets an rpath on each program in usr/bin (fact J19 of the Linux build
+      # design), so the programs in the AppImage are not the built files. The check unpacks the
+      # AppImage, and the server and the keeper in it must start.
       - name: The server and the keeper inside the AppImage
         if: runner.os == 'Linux'
         shell: bash
@@ -1470,7 +1462,7 @@ jobs:
           root="${RUNNER_TEMP}/appimage-root"
           mkdir -p "$root"
           (cd "$root" && "${images[0]}" --appimage-extract > /dev/null)
-          cmp "src-tauri/binaries/chatman-${TRIPLE}" "${root}/squashfs-root/usr/bin/chatman"
+          scripts/check-sidecar-starts.sh "${root}/squashfs-root/usr/bin/chatman"
           bun scripts/check-keeper-starts.ts "${root}/squashfs-root/usr/bin/chatman-keeper"
       - name: Remove the notarisation key
         if: always() && runner.os == 'macOS'
@@ -1581,9 +1573,11 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: bun install --frozen-lockfile
-      # The sidecar build also builds the keeper, the Rust program of `rust/keeper`, with
-      # `cargo build --release --target <triple>` (design rust-backend-2026-12-23, step 2), so
-      # the toolchain and the cache come before it.
+      # `scripts/build-programs.mjs` of the source builds the server and the keeper, the Rust
+      # programs of `rust/`, with `cargo build --release --target <triple>` (design
+      # rust-backend-2026-12-23, point 3; `rust/SWITCH.md`), so the toolchain, the cache and
+      # the Node of the script come before it. The wire step of `rust/wire/build.rs` runs Bun
+      # with the backend packages.
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
@@ -1596,22 +1590,21 @@ jobs:
         with:
           # The Cargo workspace of the Rust programs (`rust`); this job builds no app.
           workspaces: rust
-      - name: Build backend sidecar
-        working-directory: backend
-        env:
-          CHATMAN_RELEASE_REPO: ${{ github.repository }}
-          CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
-        run: bun run build:sidecar:${{ matrix.triple }}
-      - name: The built server starts
-        run: scripts/check-sidecar-starts.sh "src-tauri/binaries/chatman-${{ matrix.triple }}"
-      - name: The built keeper starts
-        shell: bash
-        run: bun scripts/check-keeper-starts.ts "src-tauri/binaries/chatman-keeper-${{ matrix.triple }}"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: manager/web/package-lock.json
+      - name: Build the server and the keeper
+        env:
+          CHATMAN_RELEASE_REPO: ${{ github.repository }}
+          CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+        run: node scripts/build-programs.mjs ${{ matrix.triple }}
+      - name: The built server starts
+        run: scripts/check-sidecar-starts.sh "src-tauri/binaries/chatman-${{ matrix.triple }}"
+      - name: The built keeper starts
+        shell: bash
+        run: bun scripts/check-keeper-starts.ts "src-tauri/binaries/chatman-keeper-${{ matrix.triple }}"
       - name: Install frontend dependencies
         working-directory: manager/web
         run: npm ci
