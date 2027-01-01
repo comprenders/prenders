@@ -942,6 +942,9 @@ jobs:
           # macos-15-intel had one key: the clippy leg saved it first, and the test build of
           # x86_64 was never saved (rc5 of 0.58.0). The triple gives each leg its own key.
           key: ${{ matrix.triple }}
+          # Only a test leg saves: the caches of the repository are over the 10 GB of GitHub,
+          # which evicts the least recently used, and the clippy leg is short with no cache.
+          save-if: ${{ matrix.tests }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .node-version
