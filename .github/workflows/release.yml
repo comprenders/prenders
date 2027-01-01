@@ -569,6 +569,20 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         working-directory: backend
         run: bun run typecheck
+      # On the linux leg, the fixture folders of the tests (`os.tmpdir()`) are on a file
+      # system in memory, so the time of a case does not depend on the disk of the runner
+      # (testing.md F16). Cause: in the rc2 run of 0.58.0, the file operations of the test
+      # processes stopped together at four times, for up to 5.4 s. Cases in different
+      # processes ended at the same moment, and two cases went over their 5 s limit. A test
+      # process with no file operation ran on during the stop. The mount has its own options,
+      # because a test runs a fake program from its fixture folder (no `noexec`).
+      - name: The fixture folders in memory
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        shell: bash
+        run: |
+          sudo mkdir -p /mnt/fixtures
+          sudo mount -t tmpfs -o size=4g,mode=1777 tmpfs /mnt/fixtures
+          echo "TMPDIR=/mnt/fixtures" >> "$GITHUB_ENV"
       # The reporter `record-reporter.mjs` writes the time of each case and file (testing.md 2a).
       - name: Test backend
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
