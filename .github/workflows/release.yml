@@ -1265,10 +1265,16 @@ jobs:
       # user and network namespace with only loopback (`unshare`; Ubuntu 22.04 lets a user make
       # one), so no request leaves the runner, and in each step the shipped server tries to reach
       # the hosts that the Bun server tries to reach. `corpus.ts write` writes the corpus from the
-      # route table; the source does not hold it.
+      # route table; the source does not hold it. The release values are those of the step "Build
+      # the server and the keeper": the shipped server has them from its compile, and the Bun
+      # server reads them at run time (`releaseBuildValues`), so both give the release facts of
+      # this build (`GET /api/remote/state`).
       - name: The first start of the server over a Bun folder
         if: runner.os == 'Linux'
         timeout-minutes: 15
+        env:
+          CHATMAN_RELEASE_REPO: ${{ github.repository }}
+          CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
         run: |
           set -euo pipefail
           bun scripts/replay/corpus.ts write
