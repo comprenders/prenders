@@ -981,19 +981,6 @@ jobs:
         if: ${{ matrix.tests }}
         timeout-minutes: 30
         run: cargo test --manifest-path rust/Cargo.toml --locked -- --nocapture
-      # The first start of the server over a data folder that the Bun server wrote (`rust/SWITCH.md`
-      # of the source, point 3.1): the server starts on the store files of the fixture
-      # `test-vectors/replay/bun-folder`, each read gives the stored answer of the Bun server, the
-      # Bun server reads the folder after it, and each case of the replay corpus gives the status
-      # of the Bun server. Linux only: the fixture was written and checked by the Bun server on
-      # Linux. `corpus.ts write` writes the corpus from the route table; the source does not hold it.
-      - name: The first start of the server over a Bun folder
-        if: ${{ matrix.tests && runner.os == 'Linux' }}
-        timeout-minutes: 15
-        run: |
-          set -euo pipefail
-          bun scripts/replay/corpus.ts write
-          bun scripts/replay/first-start.ts check src-tauri/binaries/chatman-${{ matrix.triple }}
       - name: Write the time of the Rust tests
         if: ${{ !cancelled() && matrix.tests }}
         shell: bash
@@ -1245,6 +1232,35 @@ jobs:
       - name: The built keeper starts
         shell: bash
         run: bun scripts/check-keeper-starts.ts "src-tauri/binaries/chatman-keeper-${{ matrix.triple }}${{ runner.os == 'Windows' && '.exe' || '' }}"
+      # The first start of the shipped server over a data folder that the Bun server wrote
+      # (`rust/SWITCH.md` of the source, point 3.1): the server starts on the store files of the
+      # fixture `test-vectors/replay/bun-folder`, each read gives the answer of the Bun server of
+      # the checkout, the Bun server reads the folder after it, the folder after one Bun start and
+      # an add before the one-time step of row A-8 give the answers of the Bun server, and each case
+      # of the replay corpus gives the status of the Bun server. A request out of the computer is a
+      # fault. `corpus.ts write` writes the corpus from the route table; the source does not hold it.
+      - name: The first start of the server over a Bun folder
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          bun scripts/replay/corpus.ts write
+          bun scripts/replay/first-start.ts check "src-tauri/binaries/chatman-${{ matrix.triple }}"
+      # The kept run over the switch (`rust/SWITCH.md` of the source, point 3.1): the Bun server of
+      # the checkout starts two runs through the shipped keeper and stops, the shipped server adopts
+      # them, and the Bun server adopts the run after it. The Bun server of the checkout runs its
+      # keeper from `rust/target/debug` (`resolveKeeperProgram`), so the step puts the shipped
+      # keeper there. The leg of the triple that its runner runs: macOS arm64.
+      - name: The kept run over the switch
+        if: matrix.triple == 'aarch64-apple-darwin'
+        timeout-minutes: 15
+        env:
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -euo pipefail
+          mkdir -p rust/target/debug
+          cp "src-tauri/binaries/chatman-keeper-${TRIPLE}" rust/target/debug/chatman-keeper
+          bun scripts/replay/kept-run.ts "src-tauri/binaries/chatman-${TRIPLE}"
       - name: Install frontend dependencies
         working-directory: manager/web
         run: npm ci
