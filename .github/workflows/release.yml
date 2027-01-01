@@ -860,10 +860,10 @@ jobs:
           retention-days: 1
 
   # The Rust tests are a test job, so a Rust test failure shows in the same run as every
-  # other test failure (OD7 of the process rework, round 3). The build of `tauri.conf.json` needs the sidecar
-  # (`binaries/chatman`) and the web build (`../manager/web/dist`), so this job makes both:
-  # the programs with the dev build (`build-programs.mjs <triple> --dev`) and the web build with
-  # the step of `bundle`. No secret except the read-only source key.
+  # other test failure (OD7 of the process rework, round 3). The build of `tauri.conf.json` needs the web
+  # build (`../manager/web/dist`), so this job makes it with the step of `bundle`; the tests of
+  # `src-tauri` run with no external binaries (the step "Test Rust"). No secret except the
+  # read-only source key.
   rust:
     name: rust (${{ matrix.triple }})
     needs: resolve
@@ -873,9 +873,8 @@ jobs:
     # library of `app` 23 min, the other test targets and the tests 16 min). The limit is that
     # time with a margin; a limit that cancels the job also skips the save of the cache.
     # In rc3 of 0.58.0 a release build of the three programs took 47 of the 90 minutes, and the
-    # job was cancelled in its tests. The job now builds the programs in the dev profile after the
-    # tests (the step "Build the programs for the shell"), with the compiled dependencies of the
-    # tests: it compiles only the library of `app` and the programs.
+    # job was cancelled in its tests. The job builds no program: the tests of `src-tauri` run
+    # with no external binaries (the step "Test Rust").
     timeout-minutes: 90
     permissions:
       contents: read
@@ -939,6 +938,10 @@ jobs:
           workspaces: |
             src-tauri
             rust
+          # The key is the job id with the OS and the arch of the runner, so the two legs on
+          # macos-15-intel had one key: the clippy leg saved it first, and the test build of
+          # x86_64 was never saved (rc5 of 0.58.0). The triple gives each leg its own key.
+          key: ${{ matrix.triple }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .node-version
@@ -992,19 +995,18 @@ jobs:
         if: ${{ matrix.tests }}
         timeout-minutes: 30
         run: cargo test --manifest-path rust/Cargo.toml --locked -- --nocapture
-      # `tauri-build` of `src-tauri` requires the external binaries of `tauri.conf.json`
-      # (`src-tauri/binaries/<program>-<triple>`). In this job no step runs or ships them: the job
-      # `bundle` builds and ships the release programs. So `scripts/build-programs.mjs` of the
-      # source builds them in the dev profile for the host (`--dev`), with the compiled
-      # dependencies of the two steps before (on the check host: 260 units fresh; the library of
-      # `app` and the server compiled in 2 min 15 s). No release values: no step runs the files.
+      # `tauri-build` of `src-tauri` copies the external binaries of `tauri.conf.json`
+      # (`src-tauri/binaries/<program>-<triple>`), and no test reads them; the job `bundle` builds
+      # and ships the release programs. `TAURI_CONFIG` is merged into `tauri.conf.json` by
+      # `tauri-build` and `tauri-codegen` ("set it yourself when compiling with `cargo`
+      # directly", https://v2.tauri.app/reference/environment-variables/); null removes
+      # `bundle.externalBin` (RFC 7386). `build.rs` reads the program names from the file itself.
       # `!cancelled()`: a failed test of `rust/` does not hide the result of the tests of the
       # shell.
-      - name: Build the programs for the shell
-        if: ${{ !cancelled() && matrix.tests }}
-        run: node scripts/build-programs.mjs ${{ matrix.triple }} --dev
       - name: Test Rust
         if: ${{ !cancelled() && matrix.tests }}
+        env:
+          TAURI_CONFIG: '{"bundle":{"externalBin":null}}'
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Write the time of the Rust tests
         if: ${{ !cancelled() && matrix.tests }}
