@@ -871,6 +871,10 @@ jobs:
     # to the end of the Rust tests, with the Rust cache (clippy 11 min, the test target of the
     # library of `app` 23 min, the other test targets and the tests 16 min). The limit is that
     # time with a margin; a limit that cancels the job also skips the save of the cache.
+    # In rc3 of 0.58.0 a release build of the three programs took 47 of the 90 minutes, and the
+    # job was cancelled in its tests. The job now builds the programs in the dev profile after the
+    # tests (the step "Build the programs for the shell"), with the compiled dependencies of the
+    # tests: it compiles only the library of `app` and the programs.
     timeout-minutes: 90
     permissions:
       contents: read
@@ -918,10 +922,6 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: bun install --frozen-lockfile
-      # `scripts/build-programs.mjs` of the source builds the server and the keeper, the Rust
-      # programs of `rust/`, with `cargo build --release --target <triple>` (design
-      # rust-backend-2026-12-23, point 3; `rust/SWITCH.md`), so the toolchain, the cache and
-      # the Node of the script come before it.
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
@@ -943,12 +943,6 @@ jobs:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: manager/web/package-lock.json
-      - name: Build the server and the keeper
-        if: ${{ matrix.tests }}
-        env:
-          CHATMAN_RELEASE_REPO: ${{ github.repository }}
-          CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
-        run: node scripts/build-programs.mjs ${{ matrix.triple }}
       - name: Install frontend dependencies
         if: ${{ matrix.tests }}
         working-directory: manager/web
@@ -979,9 +973,6 @@ jobs:
         if: ${{ matrix.tests }}
         shell: bash
         run: echo "RUST_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
-      - name: Test Rust
-        if: ${{ matrix.tests }}
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       # One rustc of the crate `app` takes 11.2 to 12.7 GB, and `cargo test` compiles the
       # library and its test target at the same time. Two such rustc do not fit in the 16 GB of
       # the runner (rc1 of 0.57.2, exit code 143). On the check host (12 GB limit,
@@ -1000,6 +991,20 @@ jobs:
         if: ${{ matrix.tests }}
         timeout-minutes: 30
         run: cargo test --manifest-path rust/Cargo.toml --locked -- --nocapture
+      # `tauri-build` of `src-tauri` requires the external binaries of `tauri.conf.json`
+      # (`src-tauri/binaries/<program>-<triple>`). In this job no step runs or ships them: the job
+      # `bundle` builds and ships the release programs. So `scripts/build-programs.mjs` of the
+      # source builds them in the dev profile for the host (`--dev`), with the compiled
+      # dependencies of the two steps before (on the check host: 260 units fresh; the library of
+      # `app` and the server compiled in 2 min 15 s). No release values: no step runs the files.
+      # `!cancelled()`: a failed test of `rust/` does not hide the result of the tests of the
+      # shell.
+      - name: Build the programs for the shell
+        if: ${{ !cancelled() && matrix.tests }}
+        run: node scripts/build-programs.mjs ${{ matrix.triple }} --dev
+      - name: Test Rust
+        if: ${{ !cancelled() && matrix.tests }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Write the time of the Rust tests
         if: ${{ !cancelled() && matrix.tests }}
         shell: bash
