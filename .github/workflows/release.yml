@@ -981,6 +981,19 @@ jobs:
         if: ${{ matrix.tests }}
         timeout-minutes: 30
         run: cargo test --manifest-path rust/Cargo.toml --locked -- --nocapture
+      # The first start of the server over a data folder that the Bun server wrote (`rust/SWITCH.md`
+      # of the source, point 3.1): the server starts on the store files of the fixture
+      # `test-vectors/replay/bun-folder`, each read gives the stored answer of the Bun server, the
+      # Bun server reads the folder after it, and each case of the replay corpus gives the status
+      # of the Bun server. Linux only: the fixture was written and checked by the Bun server on
+      # Linux. `corpus.ts write` writes the corpus from the route table; the source does not hold it.
+      - name: The first start of the server over a Bun folder
+        if: ${{ matrix.tests && runner.os == 'Linux' }}
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          bun scripts/replay/corpus.ts write
+          bun scripts/replay/first-start.ts check src-tauri/binaries/chatman-${{ matrix.triple }}
       - name: Write the time of the Rust tests
         if: ${{ !cancelled() && matrix.tests }}
         shell: bash
