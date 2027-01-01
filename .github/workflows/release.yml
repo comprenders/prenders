@@ -1237,8 +1237,11 @@ jobs:
       # fixture `test-vectors/replay/bun-folder`, each read gives the answer of the Bun server of
       # the checkout, the Bun server reads the folder after it, the folder after one Bun start and
       # an add before the one-time step of row A-8 give the answers of the Bun server, and each case
-      # of the replay corpus gives the status of the Bun server. A request out of the computer is a
-      # fault. `corpus.ts write` writes the corpus from the route table; the source does not hold it.
+      # of the replay corpus gives the status of the Bun server. The script runs itself again in a
+      # user and network namespace with only loopback (`unshare`; Ubuntu 22.04 lets a user make
+      # one), so no request leaves the runner, and in each step the shipped server tries to reach
+      # the hosts that the Bun server tries to reach. `corpus.ts write` writes the corpus from the
+      # route table; the source does not hold it.
       - name: The first start of the server over a Bun folder
         if: runner.os == 'Linux'
         timeout-minutes: 15
