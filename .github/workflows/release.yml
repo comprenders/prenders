@@ -58,6 +58,11 @@ on:
         required: false
         default: false
         type: boolean
+      kept_run_red:
+        description: Also run the red form of the kept run on the macOS arm64 leg (a server that adopts no run must fail)
+        required: false
+        default: false
+        type: boolean
 
 run-name: release ${{ inputs.tag }}${{ inputs.draft && ' (draft)' || '' }}
 
@@ -1249,21 +1254,6 @@ jobs:
           set -euo pipefail
           bun scripts/replay/corpus.ts write
           bun scripts/replay/first-start.ts check "src-tauri/binaries/chatman-${{ matrix.triple }}"
-      # The kept run over the switch (`rust/SWITCH.md` of the source, point 3.1): the Bun server of
-      # the checkout starts two runs through the shipped keeper and stops, the shipped server adopts
-      # them, and the Bun server adopts the run after it. The Bun server of the checkout runs its
-      # keeper from `rust/target/debug` (`resolveKeeperProgram`), so the step puts the shipped
-      # keeper there. The leg of the triple that its runner runs: macOS arm64.
-      - name: The kept run over the switch
-        if: matrix.triple == 'aarch64-apple-darwin'
-        timeout-minutes: 15
-        env:
-          TRIPLE: ${{ matrix.triple }}
-        run: |
-          set -euo pipefail
-          mkdir -p rust/target/debug
-          cp "src-tauri/binaries/chatman-keeper-${TRIPLE}" rust/target/debug/chatman-keeper
-          bun scripts/replay/kept-run.ts "src-tauri/binaries/chatman-${TRIPLE}"
       - name: Install frontend dependencies
         working-directory: manager/web
         run: npm ci
@@ -1431,6 +1421,44 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: bun scripts/check-keeper-starts.ts "src-tauri/target/${{ matrix.triple }}/release/bundle/macos/Prenders.app/Contents/MacOS/chatman-keeper"
+      # The kept run over the switch (`rust/SWITCH.md` of the source, point 3.1): the Bun server of
+      # the checkout starts two runs through a keeper and stops, the signed server of the app
+      # adopts them, and the Bun server adopts the run after it. A user who updates has runs of the
+      # keeper of the last Bun release, so the keeper is `chatman-keeper` of the macOS arm64 app of
+      # `KEEPER_RELEASE`, downloaded from the release of this repository. The Bun server of the
+      # checkout runs its keeper from `rust/target/debug` (`resolveKeeperProgram`), so the step
+      # puts it there. The leg of the triple that its runner runs: macOS arm64. With the input
+      # `kept_run_red`, the step also runs the red form of `kept-run.ts` (a server that adopts no
+      # run), which must fail with the fault of the wait for the adopted runs.
+      - name: The kept run over the switch
+        if: matrix.triple == 'aarch64-apple-darwin'
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          KEEPER_RELEASE: v0.57.2
+          KEPT_RUN_RED: ${{ inputs.kept_run_red }}
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -euo pipefail
+          release="${RUNNER_TEMP}/keeper-release"
+          mkdir -p "$release" rust/target/debug
+          gh release download "$KEEPER_RELEASE" --pattern "Prenders_${KEEPER_RELEASE#v}_aarch64.app.tar.gz" --dir "$release"
+          tar -xzf "$release/Prenders_${KEEPER_RELEASE#v}_aarch64.app.tar.gz" -C "$release" Prenders.app/Contents/MacOS/chatman-keeper
+          cp "$release/Prenders.app/Contents/MacOS/chatman-keeper" rust/target/debug/chatman-keeper
+          server="src-tauri/target/${TRIPLE}/release/bundle/macos/Prenders.app/Contents/MacOS/chatman"
+          bun scripts/replay/kept-run.ts "$server"
+          if [ "$KEPT_RUN_RED" = "true" ]; then
+            red="${RUNNER_TEMP}/kept-run-red.txt"
+            # The inner shell of the server command expands the variables, in the folder of the case.
+            # shellcheck disable=SC2016
+            if bun scripts/replay/kept-run.ts bash -c 'mv "$CHAT_MANAGER_DATA/keepers" "$CHAT_MANAGER_DATA/keepers-hidden" && exec "$0"' "$server" > "$red" 2>&1; then
+              echo "kept run: the red form passed; a server that adopts no run must fail" >&2
+              exit 1
+            fi
+            cat "$red"
+            grep -q "in the list of .* did not happen" "$red"
+          fi
       # linuxdeploy sets an rpath on each program in usr/bin (fact J19 of the Linux build
       # design), so the programs in the AppImage are not the built files. The check unpacks the
       # AppImage, and the server and the keeper in it must start.
