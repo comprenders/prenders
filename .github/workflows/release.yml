@@ -660,9 +660,9 @@ jobs:
           SMOKE_UNIT: '0'
         run: .\.github\smoke-windows\check-scripts.ps1
 
-      # Unit 2 runs `scripts/build-programs.mjs` of the source, which builds the server and the
-      # keeper, the Rust programs of `rust/`, with `cargo build --release --target
-      # x86_64-pc-windows-msvc` (design rust-backend-2026-12-23, point 3; `rust/SWITCH.md`).
+      # Unit 2 runs `scripts/build-programs.mjs` of the source, which builds the server, the
+      # keeper and the wiki program (chatman, chatman-keeper, prenders-wiki), the Rust programs
+      # of `rust/`, with `cargo build --release --target x86_64-pc-windows-msvc` (design rust-backend-2026-12-23, point 3; `rust/SWITCH.md`).
       # The wire step of `rust/wire/build.rs` runs Bun with the backend packages, so Bun and
       # its install stay before it.
       - name: Install Rust toolchain
@@ -682,7 +682,7 @@ jobs:
       - name: Unit 2 - build the Windows sidecar and check its exact path
         id: build
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.rust.outcome == 'success' }}
-        # The step builds the Rust server and keeper with no cache on the first run. No Windows
+        # The step builds the three Rust programs with no cache on the first run. No Windows
         # release build of the server was measured.
         timeout-minutes: 40
         env:
@@ -1230,8 +1230,8 @@ jobs:
           umask 077
           printf '%s\n' "$APPLE_API_KEY_P8" > "$key"
           echo "APPLE_API_KEY_PATH=${key}" >> "$GITHUB_ENV"
-      # `scripts/build-programs.mjs` of the source builds the server and the keeper, the Rust
-      # programs of `rust/`, with `cargo build --release --target <triple>` (design
+      # `scripts/build-programs.mjs` of the source builds the server, the keeper and the wiki
+      # program (chatman, chatman-keeper, prenders-wiki), the Rust programs of `rust/`, with `cargo build --release --target <triple>` (design
       # rust-backend-2026-12-23, point 3; `rust/SWITCH.md`), so the toolchain, the cache and
       # the Node of the script come before it. The wire step of `rust/wire/build.rs` runs Bun
       # with the backend packages.
@@ -1254,7 +1254,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: manager/web/package-lock.json
-      - name: Build the server and the keeper
+      - name: Build the server, the keeper and the wiki program
         run: node scripts/build-programs.mjs ${{ matrix.triple }}
       - name: The built server starts
         if: runner.os != 'Windows'
@@ -1615,8 +1615,8 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: bun install --frozen-lockfile
-      # `scripts/build-programs.mjs` of the source builds the server and the keeper, the Rust
-      # programs of `rust/`, with `cargo build --release --target <triple>` (design
+      # `scripts/build-programs.mjs` of the source builds the server, the keeper and the wiki
+      # program (chatman, chatman-keeper, prenders-wiki), the Rust programs of `rust/`, with `cargo build --release --target <triple>` (design
       # rust-backend-2026-12-23, point 3; `rust/SWITCH.md`), so the toolchain, the cache and
       # the Node of the script come before it. The wire step of `rust/wire/build.rs` runs Bun
       # with the backend packages.
@@ -1637,7 +1637,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
           cache-dependency-path: manager/web/package-lock.json
-      - name: Build the server and the keeper
+      - name: Build the server, the keeper and the wiki program
         env:
           CHATMAN_RELEASE_REPO: ${{ github.repository }}
           CHATMAN_RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
