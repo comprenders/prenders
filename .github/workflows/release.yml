@@ -682,8 +682,9 @@ jobs:
       - name: Unit 2 - build the Windows sidecar and check its exact path
         id: build
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.rust.outcome == 'success' }}
-        # The step builds the three Rust programs with no cache on the first run. No Windows
-        # release build of the server was measured.
+        # The step builds the three Rust programs with no cache on the first run. The same build
+        # with no Rust cache ("No cache found") on windows-latest, in the job bundle, took 19.4 min
+        # (rc4 of 0.58.0) and 14.8 min (rc6).
         timeout-minutes: 40
         env:
           SMOKE_UNIT: '2'
@@ -1256,9 +1257,12 @@ jobs:
           cache-dependency-path: manager/web/package-lock.json
       - name: Build the server, the keeper and the wiki program
         run: node scripts/build-programs.mjs ${{ matrix.triple }}
+      # The server that ships starts, on each leg, the Windows leg too. On Windows `shell: bash`
+      # is the bash of Git for Windows (GitHub docs, `jobs.<job_id>.steps[*].shell`), the MSYS
+      # form that the script handles (the Windows pid of its subshell, a Windows path of the home).
       - name: The built server starts
-        if: runner.os != 'Windows'
-        run: scripts/check-sidecar-starts.sh "src-tauri/binaries/chatman-${{ matrix.triple }}"
+        shell: bash
+        run: bash scripts/check-sidecar-starts.sh "src-tauri/binaries/chatman-${{ matrix.triple }}${{ runner.os == 'Windows' && '.exe' || '' }}"
       # The keeper (the process that holds a kept run) must start, read its hello, start
       # a child, move one line and end, on each leg, the Windows leg too. Its child is the
       # script itself in an echo mode, run by the Bun of this job.
