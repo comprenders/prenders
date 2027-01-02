@@ -603,7 +603,10 @@ jobs:
     name: smoke-windows
     needs: resolve
     runs-on: windows-latest
-    timeout-minutes: 90
+    # The step limits add up to 96 min. The steps with no limit (the set-up, the install, the
+    # upload and the post step of the Rust cache) took at most 3.5 min in the measured runs
+    # (rc3 of 0.59.0, rc2 of 0.58.1). So the job limit is the sum of the two.
+    timeout-minutes: 100
     # Row TC1: the abilities of the image, the same value as the windows leg of `backend`
     # (row R2-8: with `symlink`).
     env:
@@ -690,6 +693,22 @@ jobs:
           SMOKE_UNIT: '2'
         run: .\.github\smoke-windows\assert-sidecar-build.ps1 -RepoRoot "${{ github.workspace }}"
 
+      # Units 4a, 5 and 6 run `chatman-dev` (the package `dev-tools` of `rust/`), which calls the
+      # product functions that the units check. The build selects the same packages, the same
+      # profile and the same target as unit 2, and no step sets a CHATMAN_RELEASE_* variable, so
+      # cargo uses the artefacts of unit 2 again and compiles and links only `dev-tools`.
+      - name: Build the smoke helper chatman-dev
+        id: helper
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # When cargo does not use the artefacts of unit 2 again, the build of all the programs
+        # takes 14 to 20 min (unit 2). This limit then stops the step, and the fault shows on
+        # this step and not as a job timeout.
+        timeout-minutes: 10
+        working-directory: rust
+        run: >-
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          -p app -p keeper -p wiki -p dev-tools --bin chatman-dev
+
       - name: Unit 3 - lay the hostile fixture (long path, junction, cycle, credential)
         id: fixture
         if: ${{ !cancelled() && steps.paths.outcome == 'success' }}
@@ -713,8 +732,10 @@ jobs:
       # `assert-launcher.ps1` checks its own worst case against the timeout of this step.
       - name: Unit 4a - launch through real PowerShell and check the argv it delivered
         id: launcher
-        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && steps.deps.outcome == 'success' }}
-        timeout-minutes: 10
+        # The deps step stays: the unit calls Assert-RunDataSafety, which runs a Bun helper of
+        # the backend.
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && steps.deps.outcome == 'success' && steps.helper.outcome == 'success' }}
+        timeout-minutes: 6
         env:
           SMOKE_UNIT: 4a
         run: >-
@@ -723,8 +744,9 @@ jobs:
 
       - name: Unit 5 - execute the keep-awake payload and check the orphan guard
         id: keepawake
-        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.deps.outcome == 'success' }}
-        timeout-minutes: 10
+        if: ${{ !cancelled() && steps.paths.outcome == 'success' && steps.helper.outcome == 'success' }}
+        # The longest wait of the unit is 30 + 10 s. The unit took 2 to 3 s in the measured runs.
+        timeout-minutes: 5
         env:
           SMOKE_UNIT: '5'
         run: >-
@@ -733,8 +755,10 @@ jobs:
 
       - name: Unit 6 - the errno Windows gives for an unreadable root and a symlink cycle
         id: errno
-        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && steps.deps.outcome == 'success' }}
-        timeout-minutes: 10
+        # The deps step stays: the unit calls Assert-RunDataSafety, which runs a Bun helper of
+        # the backend. The unit has no wait, and it took 2 to 3 s in the measured runs.
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && steps.deps.outcome == 'success' && steps.helper.outcome == 'success' }}
+        timeout-minutes: 5
         env:
           SMOKE_UNIT: '6'
         run: >-
